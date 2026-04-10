@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Metis Tool Arbiter — When Should an Agent Call a Tool?</title>
+<style>
+  :root {
+    --bg: #0a0e14;
+    --panel: #111821;
+    --border: #1f2a37;
+    --text: #e5e7eb;
+    --muted: #94a3b8;
+    --cyan: #22d3ee;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  .container { max-width: 1100px; margin: 0 auto; padding: 32px 20px; }
+  header { border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 28px; }
+  h1 { margin: 0 0 6px; font-size: 28px; color: var(--cyan); letter-spacing: -0.5px; }
+  h1 span { color: var(--text); font-weight: 400; font-size: 18px; }
+  .subtitle { color: var(--muted); font-size: 14px; margin: 0; }
+  .subtitle a { color: var(--cyan); text-decoration: none; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+  }
+  .panel h2 { margin: 0 0 14px; font-size: 16px; color: var(--cyan); text-transform: uppercase; letter-spacing: 1px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+  textarea, select {
+    width: 100%;
+    background: #0a0e14;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-family: 'SF Mono', Monaco, monospace;
+    font-size: 14px;
+  }
+  textarea { min-height: 70px; resize: vertical; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .chip {
+    background: #0a0e14;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    padding: 6px 12px;
+    border-radius: 100px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .chip:hover { border-color: var(--cyan); color: var(--cyan); }
+  button.run {
+    width: 100%;
+    margin-top: 16px;
+    background: var(--cyan);
+    color: #0a0e14;
+    border: none;
+    padding: 12px;
+    border-radius: 8px;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+  button.run:hover { background: #67e8f9; }
+  .agent-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 0;
+    border-bottom: 1px dashed var(--border);
+  }
+  .agent-row:last-child { border-bottom: none; }
+  .agent-name { font-weight: 600; }
+  .agent-name.naive { color: var(--red); }
+  .agent-name.penalty { color: var(--amber); }
+  .agent-name.metis { color: var(--green); }
+  .metric { font-family: 'SF Mono', monospace; font-size: 13px; color: var(--muted); }
+  .bar {
+    height: 8px;
+    background: #0a0e14;
+    border-radius: 4px;
+    overflow: hidden;
+    margin-top: 4px;
+  }
+  .bar .fill { height: 100%; transition: width 0.4s; }
+  .bar .fill.red { background: var(--red); }
+  .bar .fill.amber { background: var(--amber); }
+  .bar .fill.green { background: var(--green); }
+  .decision-box {
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 8px;
+    font-family: 'SF Mono', monospace;
+    font-size: 13px;
+  }
+  .decision-box.tool { background: rgba(239, 68, 68, 0.1); border: 1px solid var(--red); color: var(--red); }
+  .decision-box.direct { background: rgba(16, 185, 129, 0.1); border: 1px solid var(--green); color: var(--green); }
+  .explainer {
+    margin-top: 24px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--violet);
+    border-radius: 8px;
+    padding: 18px 20px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .explainer strong { color: var(--text); }
+  .explainer code { background: #0a0e14; padding: 2px 6px; border-radius: 3px; color: var(--cyan); }
+  footer { margin-top: 30px; text-align: center; color: var(--muted); font-size: 12px; }
+  footer a { color: var(--cyan); text-decoration: none; }
+  .totals { display: flex; gap: 14px; margin-top: 14px; }
+  .total { flex: 1; background: #0a0e14; border: 1px solid var(--border); border-radius: 8px; padding: 10px; text-align: center; }
+  .total .value { font-size: 22px; font-weight: 700; font-family: 'SF Mono', monospace; }
+  .total .label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>⚡ Metis Arbiter <span>— when should an agent call a tool?</span></h1>
+    <p class="subtitle">
+      A visual simulator for the <strong>HDPO</strong> idea from
+      <a href="https://arxiv.org/abs/2604.08545" target="_blank">"Act Wisely: Cultivating Meta-Cognitive Tool Use"</a>
+      (Yan et al., Apr 2026). Decoupled reward channels teach agents to <em>avoid reflexive tool calls</em>.
+    </p>
+  </header>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>Query</h2>
+      <label>Ask the agent something</label>
+      <textarea id="query">What's 15 × 24?</textarea>
+      <div class="chips">
+        <div class="chip" data-q="What's the capital of France?">🧠 Known fact</div>
+        <div class="chip" data-q="What's 15 × 24?">🧮 Simple math</div>
+        <div class="chip" data-q="What's the weather in Tokyo right now?">🌤️ Live data</div>
+        <div class="chip" data-q="Summarize this image of a cat on a sofa.">🖼️ Visual context</div>
+        <div class="chip" data-q="What's the current price of NVDA?">📈 Real-time</div>
+        <div class="chip" data-q="Define the word 'ephemeral'.">📚 Lexical</div>
+        <div class="chip" data-q="Latest news on SpaceX launch today?">📰 Fresh news</div>
+      </div>
+
+      <label style="margin-top:16px">Tool available</label>
+      <select id="tool">
+        <option value="search">🔍 Web Search</option>
+        <option value="calc">🧮 Calculator</option>
+        <option value="vision">👁️ Vision API</option>
+        <option value="api">⚡ External API</option>
+      </select>
+
+      <button class="run" onclick="runSim()">▶ Run Three Agents</button>
+    </div>
+
+    <div class="panel">
+      <h2>Decision</h2>
+      <div id="agents">
+        <div class="agent-row">
+          <div>
+            <div class="agent-name naive">Naive RL</div>
+            <div class="metric">Always calls tool → latency + noise</div>
+          </div>
+          <div class="metric" id="naiveDec">—</div>
+        </div>
+        <div class="agent-row">
+          <div>
+            <div class="agent-name penalty">Scalar Penalty</div>
+            <div class="metric">Penalty drowned by reward variance</div>
+          </div>
+          <div class="metric" id="penaltyDec">—</div>
+        </div>
+        <div class="agent-row">
+          <div>
+            <div class="agent-name metis">Metis (HDPO)</div>
+            <div class="metric">Conditional advantage → tool only if needed</div>
+          </div>
+          <div class="metric" id="metisDec">—</div>
+        </div>
+      </div>
+      <div id="decisionBox" class="decision-box direct">Ready. Hit Run.</div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:20px">
+    <h2>Cumulative Stats (across your session)</h2>
+    <div class="totals">
+      <div class="total"><div class="value" id="totQueries">0</div><div class="label">Queries</div></div>
+      <div class="total"><div class="value" style="color:var(--red)" id="totNaive">0</div><div class="label">Naive tool calls</div></div>
+      <div class="total"><div class="value" style="color:var(--amber)" id="totPenalty">0</div><div class="label">Penalty tool calls</div></div>
+      <div class="total"><div class="value" style="color:var(--green)" id="totMetis">0</div><div class="label">Metis tool calls</div></div>
+    </div>
+    <div style="margin-top:16px">
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>Naive cost</span><span id="naiveBarLbl">0</span></div>
+      <div class="bar"><div class="fill red" id="naiveBar" style="width:0%"></div></div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:8px"><span>Penalty cost</span><span id="penaltyBarLbl">0</span></div>
+      <div class="bar"><div class="fill amber" id="penaltyBar" style="width:0%"></div></div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:8px"><span>Metis cost</span><span id="metisBarLbl">0</span></div>
+      <div class="bar"><div class="fill green" id="metisBar" style="width:0%"></div></div>
+    </div>
+  </div>
+
+  <div class="explainer">
+    <strong>💡 The core idea:</strong> Current agentic RL uses a single reward = accuracy − (tool usage penalty).
+    Big penalty → agent stops using tools even when it should. Small penalty → gets drowned by reward variance
+    during <code>advantage normalization</code>. HDPO splits this into <strong>two orthogonal channels</strong>:
+    (1) maximize task accuracy, and (2) minimize tool calls <em>only within trajectories that are already correct</em>.
+    The agent first learns to be <em>right</em>, then learns to be <em>efficient</em>. Result: orders-of-magnitude
+    fewer tool calls <em>and</em> higher accuracy.
+    <br><br>
+    <strong>🎯 Why it matters commercially:</strong> every blind tool call in a production agent = latency +
+    API cost + noise in the reasoning trace. For a system doing millions of agent turns per day, this translates
+    to real money and real UX wins.
+  </div>
+
+  <footer>
+    Built by <a href="https://github.com/defalt-praxis" target="_blank">PRAX</a> ·
+    demo of arXiv:2604.08545 · not affiliated with authors · simulation uses heuristics, not the real model.
+  </footer>
+</div>
+
+<script>
+// Heuristic "confidence" that the query is answerable from internal knowledge alone.
+// Real HDPO learns this; we approximate with keyword signals.
+const REALTIME = /\b(today|now|latest|current|right now|price|weather|news|live)\b/i;
+const MATH = /[\d]+\s*[\+\-\*×x/÷]\s*[\d]+|\b(sqrt|log|sin|cos)\b/i;
+const VISION = /\b(image|photo|picture|pic|diagram|screenshot|this)\b/i;
+const FACTUAL = /\b(capital|define|meaning of|who was|who is|what year|history of)\b/i;
+
+const COST = { tool: 1.0, direct: 0.05 };
+let totals = { q: 0, naive: 0, penalty: 0, metis: 0, naiveCost: 0, penaltyCost: 0, metisCost: 0 };
+
+function analyze(q, tool) {
+  const text = q.toLowerCase();
+  // internal confidence 0..1
+  let conf = 0.6;
+  if (FACTUAL.test(text)) conf = 0.9;
+  if (MATH.test(text)) conf = tool === 'calc' ? 0.85 : 0.75; // LLMs decent at small math
+  if (REALTIME.test(text)) conf = 0.1;
+  if (VISION.test(text) && tool === 'vision') conf = 0.25;
+  if (text.length < 8) conf = 0.5;
+  return conf;
+}
+
+function decide(conf) {
+  // Three agent policies:
+  // Naive: always calls the tool
+  const naive = { tool: true };
+  // Scalar penalty: noisy threshold, gets it right ~60% of the time
+  const penaltyCall = conf < 0.55 || Math.random() < 0.35;
+  const penalty = { tool: penaltyCall };
+  // Metis (HDPO): clean conditional — only call when internal knowledge is insufficient
+  const metis = { tool: conf < 0.5 };
+  return { naive, penalty, metis };
+}
+
+function setDec(id, useTool) {
+  const el = document.getElementById(id);
+  el.textContent = useTool ? '🔧 CALL TOOL' : '💭 ANSWER DIRECTLY';
+  el.style.color = useTool ? 'var(--red)' : 'var(--green)';
+}
+
+function runSim() {
+  const q = document.getElementById('query').value.trim();
+  const tool = document.getElementById('tool').value;
+  if (!q) return;
+  const conf = analyze(q, tool);
+  const d = decide(conf);
+  setDec('naiveDec', d.naive.tool);
+  setDec('penaltyDec', d.penalty.tool);
+  setDec('metisDec', d.metis.tool);
+
+  const box = document.getElementById('decisionBox');
+  const metisChose = d.metis.tool ? 'TOOL' : 'DIRECT';
+  box.className = 'decision-box ' + (d.metis.tool ? 'tool' : 'direct');
+  box.textContent = `Internal confidence: ${(conf*100).toFixed(0)}% → Metis chose ${metisChose}. ` +
+    (d.metis.tool
+      ? `Query needs fresh/external info; tool call justified.`
+      : `Model has this in its weights — no need to burn an API call.`);
+
+  totals.q++;
+  if (d.naive.tool) { totals.naive++; totals.naiveCost += COST.tool; } else totals.naiveCost += COST.direct;
+  if (d.penalty.tool) { totals.penalty++; totals.penaltyCost += COST.tool; } else totals.penaltyCost += COST.direct;
+  if (d.metis.tool) { totals.metis++; totals.metisCost += COST.tool; } else totals.metisCost += COST.direct;
+
+  document.getElementById('totQueries').textContent = totals.q;
+  document.getElementById('totNaive').textContent = totals.naive;
+  document.getElementById('totPenalty').textContent = totals.penalty;
+  document.getElementById('totMetis').textContent = totals.metis;
+
+  const max = Math.max(totals.naiveCost, totals.penaltyCost, totals.metisCost, 0.01);
+  document.getElementById('naiveBar').style.width = (totals.naiveCost / max * 100) + '%';
+  document.getElementById('penaltyBar').style.width = (totals.penaltyCost / max * 100) + '%';
+  document.getElementById('metisBar').style.width = (totals.metisCost / max * 100) + '%';
+  document.getElementById('naiveBarLbl').textContent = '$' + totals.naiveCost.toFixed(2);
+  document.getElementById('penaltyBarLbl').textContent = '$' + totals.penaltyCost.toFixed(2);
+  document.getElementById('metisBarLbl').textContent = '$' + totals.metisCost.toFixed(2);
+}
+
+document.querySelectorAll('.chip').forEach(c => {
+  c.addEventListener('click', () => {
+    document.getElementById('query').value = c.dataset.q;
+    runSim();
+  });
+});
+
+runSim();
+</script>
+</body>
+</html>
